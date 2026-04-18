@@ -1,5 +1,5 @@
 import { BellIcon, EarthIcon, LibraryIcon, PaperclipIcon, UserCircleIcon } from "lucide-react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import useCurrentUser from "@/hooks/useCurrentUser";
 import { useNotifications } from "@/hooks/useUserQueries";
@@ -22,8 +22,24 @@ interface Props {
   className?: string;
 }
 
+const SCROLL_POSITION_KEY = "memos-scroll-position";
+
+const clearScrollPositionForPath = (path: string) => {
+  try {
+    const positions = JSON.parse(sessionStorage.getItem(SCROLL_POSITION_KEY) || "{}");
+    const keysToDelete = Object.keys(positions).filter((key) => key.startsWith(path));
+    for (const key of keysToDelete) {
+      delete positions[key];
+    }
+    sessionStorage.setItem(SCROLL_POSITION_KEY, JSON.stringify(positions));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 const Navigation = (props: Props) => {
   const { collapsed, className } = props;
+  const navigate = useNavigate();
   const t = useTranslate();
   const currentUser = useCurrentUser();
   const { data: notifications = [] } = useNotifications();
@@ -97,6 +113,9 @@ const Navigation = (props: Props) => {
               id={navLink.id}
               aria-label={navLink.id === "header-inbox" ? inboxAriaLabel : undefined}
               viewTransition
+              onClick={(e) => {
+                clearScrollPositionForPath(navLink.path);
+              }}
             >
               {props.collapsed ? (
                 <Tooltip>
