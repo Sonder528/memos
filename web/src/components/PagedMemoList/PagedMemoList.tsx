@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { userServiceClient } from "@/connect";
 import { DEFAULT_LIST_MEMOS_PAGE_SIZE } from "@/helpers/consts";
 import { useInfiniteMemos } from "@/hooks/useMemoQueries";
+import useScrollPosition from "@/hooks/useScrollPosition";
 import { userKeys } from "@/hooks/useUserQueries";
 import { State } from "@/types/proto/api/v1/common_pb";
 import type { Memo } from "@/types/proto/api/v1/memo_service_pb";
@@ -85,6 +86,11 @@ const PagedMemoList = (props: Props) => {
 
   const showMemoEditor = props.showMemoEditor ?? false;
 
+  const { hasSavedPosition, getSavedScrollY, restoreScrollPosition } = useScrollPosition({
+    autoSave: true,
+    autoRestore: false,
+  });
+
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteMemos(
     {
       state: props.state || State.NORMAL,
@@ -95,11 +101,67 @@ const PagedMemoList = (props: Props) => {
     { enabled: props.enabled ?? true },
   );
 
-  // Flatten pages into a single array of memos
   const memos = useMemo(() => data?.pages.flatMap((page) => page.memos) || [], [data]);
 
-  // Apply custom sorting if provided, otherwise use memos directly
   const sortedMemoList = useMemo(() => (props.listSort ? props.listSort(memos) : memos), [memos, props.listSort]);
+
+  const isScrollRestoreInProgress = useRef(false);
+
+  const restoreScrollWithData = useCallback(async () => {
+    if (isScrollRestoreInProgress.current) return;
+    if (!hasSavedPosition()) return;
+
+    isScrollRestoreInProgress.current = true;
+
+    const getDocumentHeight = (): number => {
+      return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+    };
+
+    const tryRestore = (): boolean => {
+      const savedScrollY = getSavedScrollY();
+      if (savedScrollY <= 0) {
+        isScrollRestoreInProgress.current = false;
+        return true;
+      }
+
+      const documentHeight = getDocumentHeight();
+      if (documentHeight > savedScrollY + 100) {
+        restoreScrollPosition();
+        isScrollRestoreInProgress.current = false;
+        return true;
+      }
+
+      return false;
+    };
+
+    let attempts = 0;
+    const maxAttempts = 15;
+
+    const attemptRestore = async () => {
+      if (attempts >= maxAttempts) {
+        isScrollRestoreInProgress.current = false;
+        return;
+      }
+
+      if (tryRestore()) return;
+
+      if (hasNextPage && !isFetchingNextPage) {
+        await fetchNextPage();
+        attempts++;
+        setTimeout(attemptRestore, 150);
+      } else {
+        attempts++;
+        setTimeout(attemptRestore, 150);
+      }
+    };
+
+    setTimeout(attemptRestore, 50);
+  }, [hasSavedPosition, getSavedScrollY, restoreScrollPosition, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  useEffect(() => {
+    if (isLoading) return;
+    restoreScrollWithData();
+  }, [isLoading, restoreScrollWithData]);
 
   // Prefetch creators when new data arrives to improve performance
   useEffect(() => {

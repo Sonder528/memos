@@ -12,6 +12,17 @@ export type FilterFactor =
   | "property.hasTaskList"
   | "property.hasCode";
 
+const VALID_FILTER_FACTORS: Set<FilterFactor> = new Set([
+  "tagSearch",
+  "visibility",
+  "contentSearch",
+  "displayTime",
+  "pinned",
+  "property.hasLink",
+  "property.hasTaskList",
+  "property.hasCode",
+]);
+
 export interface MemoFilter {
   factor: FilterFactor;
   value: string;
@@ -22,13 +33,23 @@ export const getMemoFilterKey = (filter: MemoFilter): string => `${filter.factor
 export const parseFilterQuery = (query: string | null): MemoFilter[] => {
   if (!query) return [];
   try {
-    return query.split(",").map((filterStr) => {
-      const [factor, value] = filterStr.split(":");
-      return {
-        factor: factor as FilterFactor,
-        value: decodeURIComponent(value || ""),
-      };
-    });
+    return query.split(",").reduce<MemoFilter[]>((acc, filterStr) => {
+      if (!filterStr.trim()) return acc;
+      const colonIndex = filterStr.indexOf(":");
+      if (colonIndex === -1) return acc;
+      const factor = filterStr.slice(0, colonIndex) as FilterFactor;
+      if (!VALID_FILTER_FACTORS.has(factor)) return acc;
+      const value = filterStr.slice(colonIndex + 1);
+      try {
+        acc.push({
+          factor,
+          value: decodeURIComponent(value || ""),
+        });
+      } catch {
+        // Skip invalid URL-encoded values
+      }
+      return acc;
+    }, []);
   } catch {
     return [];
   }
@@ -54,43 +75,70 @@ interface MemoFilterContextValue {
 
 const MemoFilterContext = createContext<MemoFilterContextValue | null>(null);
 
+const SHORTCUT_PARAM = "shortcut";
+const FILTER_PARAM = "filter";
+
 export function MemoFilterProvider({ children }: { children: ReactNode }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const lastSyncedUrlRef = useRef("");
-  const lastSyncedStoreRef = useRef("");
+  const lastSyncedFilterUrlRef = useRef("");
+  const lastSyncedFilterStoreRef = useRef("");
+  const lastSyncedShortcutUrlRef = useRef<string | undefined>(undefined);
+  const lastSyncedShortcutStoreRef = useRef<string | undefined>(undefined);
 
-  // Initialize from URL
   const [filters, setFiltersState] = useState<MemoFilter[]>(() => {
-    return parseFilterQuery(searchParams.get("filter"));
+    return parseFilterQuery(searchParams.get(FILTER_PARAM));
   });
-  const [shortcut, setShortcutState] = useState<string | undefined>(undefined);
+  const [shortcut, setShortcutState] = useState<string | undefined>(() => {
+    const shortcutParam = searchParams.get(SHORTCUT_PARAM);
+    return shortcutParam || undefined;
+  });
 
-  // Sync URL to state when URL changes externally
   useEffect(() => {
-    const filterParam = searchParams.get("filter") || "";
-    if (filterParam !== lastSyncedUrlRef.current) {
-      lastSyncedUrlRef.current = filterParam;
+    const filterParam = searchParams.get(FILTER_PARAM) || "";
+    if (filterParam !== lastSyncedFilterUrlRef.current) {
+      lastSyncedFilterUrlRef.current = filterParam;
       const newFilters = parseFilterQuery(filterParam);
       setFiltersState(newFilters);
-      lastSyncedStoreRef.current = stringifyFilters(newFilters);
+      lastSyncedFilterStoreRef.current = stringifyFilters(newFilters);
+    }
+
+    const shortcutParam = searchParams.get(SHORTCUT_PARAM);
+    const shortcutValue = shortcutParam || undefined;
+    if (shortcutValue !== lastSyncedShortcutUrlRef.current) {
+      lastSyncedShortcutUrlRef.current = shortcutValue;
+      setShortcutState(shortcutValue);
+      lastSyncedShortcutStoreRef.current = shortcutValue;
     }
   }, [searchParams]);
 
-  // Sync state to URL when state changes
   useEffect(() => {
     const storeString = stringifyFilters(filters);
-    if (storeString !== lastSyncedStoreRef.current && storeString !== lastSyncedUrlRef.current) {
-      lastSyncedStoreRef.current = storeString;
+    if (storeString !== lastSyncedFilterStoreRef.current && storeString !== lastSyncedFilterUrlRef.current) {
+      lastSyncedFilterStoreRef.current = storeString;
       const newParams = new URLSearchParams(searchParams);
       if (filters.length > 0) {
-        newParams.set("filter", storeString);
+        newParams.set(FILTER_PARAM, storeString);
       } else {
-        newParams.delete("filter");
+        newParams.delete(FILTER_PARAM);
       }
       setSearchParams(newParams, { replace: true });
-      lastSyncedUrlRef.current = filters.length > 0 ? storeString : "";
+      lastSyncedFilterUrlRef.current = filters.length > 0 ? storeString : "";
     }
   }, [filters, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (shortcut !== lastSyncedShortcutStoreRef.current && shortcut !== lastSyncedShortcutUrlRef.current) {
+      lastSyncedShortcutStoreRef.current = shortcut;
+      const newParams = new URLSearchParams(searchParams);
+      if (shortcut !== undefined && shortcut !== "") {
+        newParams.set(SHORTCUT_PARAM, shortcut);
+      } else {
+        newParams.delete(SHORTCUT_PARAM);
+      }
+      setSearchParams(newParams, { replace: true });
+      lastSyncedShortcutUrlRef.current = shortcut;
+    }
+  }, [shortcut, searchParams, setSearchParams]);
 
   const getFiltersByFactor = useCallback((factor: FilterFactor) => filters.filter((f) => f.factor === factor), [filters]);
 
@@ -117,7 +165,6 @@ export function MemoFilterProvider({ children }: { children: ReactNode }) {
 
   const setShortcut = useCallback((newShortcut?: string) => {
     setShortcutState(newShortcut);
-    // Clear content search filter when selecting a shortcut (issue #5462)
     if (newShortcut !== undefined) {
       setFiltersState((prev) => prev.filter((f) => f.factor !== "contentSearch"));
     }
