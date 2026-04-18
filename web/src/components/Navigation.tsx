@@ -1,5 +1,5 @@
 import { BellIcon, EarthIcon, LibraryIcon, PaperclipIcon, UserCircleIcon } from "lucide-react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink } from "react-router-dom";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import useCurrentUser from "@/hooks/useCurrentUser";
 import { useNotifications } from "@/hooks/useUserQueries";
@@ -24,10 +24,13 @@ interface Props {
 
 const SCROLL_POSITION_KEY = "memos-scroll-position";
 
-const clearScrollPositionForPath = (path: string) => {
+const clearScrollPositionForPath = (targetPathname: string) => {
   try {
     const positions = JSON.parse(sessionStorage.getItem(SCROLL_POSITION_KEY) || "{}");
-    const keysToDelete = Object.keys(positions).filter((key) => key.startsWith(path));
+    const keysToDelete = Object.keys(positions).filter((key) => {
+      const keyPathname = key.split("?")[0];
+      return keyPathname === targetPathname;
+    });
     for (const key of keysToDelete) {
       delete positions[key];
     }
