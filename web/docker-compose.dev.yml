@@ -1,0 +1,15 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./src:/app/src
+      - ./index.html:/app/index.html
+      - ./vite.config.mts:/app/vite.config.mts
+    environment:
+      - DEV_PROXY_SERVER=http://host.docker.internal:5230
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
