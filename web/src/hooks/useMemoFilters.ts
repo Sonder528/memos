@@ -50,12 +50,12 @@ export const useMemoFilters = (options: UseMemoFiltersOptions = {}): string | un
     const conditions: string[] = [];
 
     // Add creator filter if provided
-    if (creatorName) {
-      const creatorFilter = buildMemoCreatorFilter(creatorName);
-      if (creatorFilter) {
-        conditions.push(creatorFilter);
-      }
-    }
+    // if (creatorName) {
+    //   const creatorFilter = buildMemoCreatorFilter(creatorName);
+    //   if (creatorFilter) {
+    //     conditions.push(creatorFilter);
+    //   }
+    // }
 
     // Add shortcut filter if enabled and selected
     if (includeShortcuts && selectedShortcut?.filter) {
