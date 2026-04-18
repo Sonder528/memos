@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { MentionResolutionProvider } from "@/components/MemoContent/MentionResolutionContext";
 import { Button } from "@/components/ui/button";
 import { userServiceClient } from "@/connect";
@@ -15,6 +16,9 @@ import Empty from "../Empty";
 import MemoEditor from "../MemoEditor";
 import MemoFilters from "../MemoFilters";
 import Skeleton from "../Skeleton";
+
+const MAX_SCROLL_RESTORE_ATTEMPTS = 20;
+const SCROLL_RESTORE_ATTEMPT_INTERVAL = 150;
 
 interface Props {
   renderer: (memo: Memo) => JSX.Element;
@@ -101,67 +105,125 @@ const PagedMemoList = (props: Props) => {
     { enabled: props.enabled ?? true },
   );
 
+  const location = useLocation();
   const memos = useMemo(() => data?.pages.flatMap((page) => page.memos) || [], [data]);
 
   const sortedMemoList = useMemo(() => (props.listSort ? props.listSort(memos) : memos), [memos, props.listSort]);
 
-  const isScrollRestoreInProgress = useRef(false);
+  const fetchNextPageRef = useRef(fetchNextPage);
+  const hasNextPageRef = useRef(hasNextPage);
+  const isFetchingNextPageRef = useRef(isFetchingNextPage);
+  const restoreScrollPositionRef = useRef(restoreScrollPosition);
+  const getSavedScrollYRef = useRef(getSavedScrollY);
+  const hasSavedPositionRef = useRef(hasSavedPosition);
 
-  const restoreScrollWithData = useCallback(async () => {
-    if (isScrollRestoreInProgress.current) return;
-    if (!hasSavedPosition()) return;
+  useEffect(() => {
+    fetchNextPageRef.current = fetchNextPage;
+    hasNextPageRef.current = hasNextPage;
+    isFetchingNextPageRef.current = isFetchingNextPage;
+    restoreScrollPositionRef.current = restoreScrollPosition;
+    getSavedScrollYRef.current = getSavedScrollY;
+    hasSavedPositionRef.current = hasSavedPosition;
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage, restoreScrollPosition, getSavedScrollY, hasSavedPosition]);
 
-    isScrollRestoreInProgress.current = true;
+  const scrollRestoreStateRef = useRef({
+    isInProgress: false,
+    attempts: 0,
+    locationKey: `${location.pathname}${location.search}`,
+  });
 
-    const getDocumentHeight = (): number => {
-      return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
-    };
+  const getDocumentHeight = (): number => {
+    return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+  };
 
-    const tryRestore = (): boolean => {
-      const savedScrollY = getSavedScrollY();
-      if (savedScrollY <= 0) {
-        isScrollRestoreInProgress.current = false;
-        return true;
-      }
+  const tryRestoreScroll = useCallback((): boolean => {
+    const savedScrollY = getSavedScrollYRef.current();
+    if (savedScrollY <= 0) {
+      return true;
+    }
 
-      const documentHeight = getDocumentHeight();
-      if (documentHeight > savedScrollY + 100) {
-        restoreScrollPosition();
-        isScrollRestoreInProgress.current = false;
-        return true;
-      }
+    const documentHeight = getDocumentHeight();
+    if (documentHeight > savedScrollY + 100) {
+      restoreScrollPositionRef.current();
+      return true;
+    }
 
-      return false;
-    };
+    return false;
+  }, []);
 
-    let attempts = 0;
-    const maxAttempts = 15;
+  const attemptRestore = useCallback(() => {
+    const state = scrollRestoreStateRef.current;
 
-    const attemptRestore = async () => {
-      if (attempts >= maxAttempts) {
-        isScrollRestoreInProgress.current = false;
-        return;
-      }
+    if (state.locationKey !== `${location.pathname}${location.search}`) {
+      state.isInProgress = false;
+      state.attempts = 0;
+      return;
+    }
 
-      if (tryRestore()) return;
+    if (!hasSavedPositionRef.current()) {
+      state.isInProgress = false;
+      return;
+    }
 
-      if (hasNextPage && !isFetchingNextPage) {
-        await fetchNextPage();
-        attempts++;
-        setTimeout(attemptRestore, 150);
-      } else {
-        attempts++;
-        setTimeout(attemptRestore, 150);
-      }
-    };
+    if (tryRestoreScroll()) {
+      state.isInProgress = false;
+      return;
+    }
+
+    state.attempts++;
+    if (state.attempts >= MAX_SCROLL_RESTORE_ATTEMPTS) {
+      state.isInProgress = false;
+      return;
+    }
+
+    if (hasNextPageRef.current && !isFetchingNextPageRef.current) {
+      void fetchNextPageRef.current();
+    }
+
+    setTimeout(attemptRestore, SCROLL_RESTORE_ATTEMPT_INTERVAL);
+  }, [location.pathname, location.search, tryRestoreScroll]);
+
+  const startScrollRestore = useCallback(() => {
+    const state = scrollRestoreStateRef.current;
+    const currentLocationKey = `${location.pathname}${location.search}`;
+
+    if (state.locationKey !== currentLocationKey) {
+      state.isInProgress = false;
+      state.attempts = 0;
+      state.locationKey = currentLocationKey;
+    }
+
+    if (state.isInProgress) return;
+    if (!hasSavedPositionRef.current()) return;
+
+    state.isInProgress = true;
+    state.attempts = 0;
 
     setTimeout(attemptRestore, 50);
-  }, [hasSavedPosition, getSavedScrollY, restoreScrollPosition, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [location.pathname, location.search, attemptRestore]);
+
+  useEffect(() => {
+    const state = scrollRestoreStateRef.current;
+    const currentLocationKey = `${location.pathname}${location.search}`;
+
+    if (state.locationKey !== currentLocationKey) {
+      state.isInProgress = false;
+      state.attempts = 0;
+      state.locationKey = currentLocationKey;
+    }
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     if (isLoading) return;
-    restoreScrollWithData();
-  }, [isLoading, restoreScrollWithData]);
+    startScrollRestore();
+  }, [isLoading, startScrollRestore]);
+
+  useEffect(() => {
+    if (isLoading) return;
+    if (!isFetchingNextPageRef.current) {
+      startScrollRestore();
+    }
+  }, [isFetchingNextPage, isLoading, startScrollRestore]);
 
   // Prefetch creators when new data arrives to improve performance
   useEffect(() => {
